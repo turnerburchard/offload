@@ -48,6 +48,10 @@ struct OffloadApp: App {
     @Published var phase: OffloadRun.Phase?
     @Published var report: Report?
     @Published var ssd: OffloadRun.SSDStatus?
+    @Published var ssdCopied: URL?          // SSD copy done, MD5 check not yet (catalog is created here)
+    @Published var autoCatalog: Bool = UserDefaults.standard.object(forKey: "lrAutoCatalog") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoCatalog, forKey: "lrAutoCatalog") }
+    }
     // Lightroom (see LightroomUI.swift)
     @Published var catalogsFolder: URL = UserDefaults.standard.string(forKey: "lrCatalogsFolder").map { URL(fileURLWithPath: $0, isDirectory: true) }
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures", isDirectory: true) {
@@ -109,7 +113,7 @@ struct OffloadApp: App {
     }
 
     func scanCard() {
-        scan = nil; report = nil; ssd = nil; catalogMessage = nil; copyProgress = [:]
+        scan = nil; report = nil; ssd = nil; ssdCopied = nil; catalogMessage = nil; copyProgress = [:]
         guard let url = cardURL else { return }
         readingDates = true
         Task.detached {
@@ -133,7 +137,7 @@ struct OffloadApp: App {
 
     func start() {
         guard let scan, let plan, plan.problems.isEmpty, run == nil, !updating else { return }
-        report = nil; ssd = nil; catalogMessage = nil; copyProgress = [:]
+        report = nil; ssd = nil; ssdCopied = nil; catalogMessage = nil; copyProgress = [:]
         launch(OffloadRun(card: scan, plan: plan)) { $0.run() }
     }
 
@@ -146,6 +150,11 @@ struct OffloadApp: App {
         r.onCopyProgress = { d, p in Task { @MainActor in self.copyProgress[d] = p } }
         r.onVerifyProgress = { p in Task { @MainActor in self.verifyProgress = p } }
         r.onPhase = { p in Task { @MainActor in self.phase = p; self.verifyProgress = 0 } }
+        r.onSSDCopied = { t in Task { @MainActor in
+            self.ssdCopied = t.photoDir
+            // Ratings first, so they're next to the raws when Lightroom imports.
+            self.culler.syncSidecars { if self.autoCatalog { self.createCatalog(ssdFolder: t.photoDir) } }
+        } }
         r.onSSDVerified = { s in Task { @MainActor in self.ssd = s; self.culler.syncSidecars() } }
         verifyProgress = 0; run = r
         Task.detached {
@@ -190,6 +199,7 @@ struct ContentView: View {
             }
             Section { actions }
             if let s = m.ssd { Section("Editing SSD") { SSDView(status: s) } }
+            else if let f = m.ssdCopied { Section("Editing SSD") { SSDCopiedView(folder: f) } }
             if let r = m.report { Section("Result") { ReportView(report: r) } }
             if m.stagedUpdate != nil { Section { UpdateFooter() } }
         }
@@ -302,6 +312,9 @@ struct SSDView: View {
                      (status.unreadableOnCard > 0 ? " \(status.unreadableOnCard) couldn't be read from the card and are not there." : ""))
             } else {
                 Label("SSD copy has problems — don't import yet", systemImage: "exclamationmark.triangle.fill").font(.title3.bold()).foregroundStyle(.orange)
+                if m.catalogMessage != nil {
+                    Text("The catalog was opened before this check. Don't edit the files below in Lightroom: run Copy & Verify again first.").bold()
+                }
                 ForEach(status.problems.prefix(8), id: \.self) { Text($0).font(.caption.monospaced()) }
             }
             HStack {
@@ -310,6 +323,24 @@ struct SSDView: View {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([status.folder]) }
             }
             if status.ready { CatalogButton(ssdFolder: status.folder) }
+        }
+    }
+}
+
+/// Between "SSD copied" and "SSD verified": the catalog is already usable; the MD5 check is still running.
+struct SSDCopiedView: View {
+    @EnvironmentObject var m: AppModel
+    let folder: URL
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Copied to SSD — checking MD5…", systemImage: "checkmark.circle").font(.title3.bold())
+            Text("You can start importing in Lightroom now. Offload will say here if any file doesn't match.").font(.caption)
+            HStack {
+                Text(folder.path).font(.caption.monospaced()).textSelection(.enabled)
+                Spacer()
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+            }
+            CatalogButton(ssdFolder: folder)
         }
     }
 }

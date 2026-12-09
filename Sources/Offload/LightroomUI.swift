@@ -55,8 +55,9 @@ struct LightroomSettingsSection: View {
                     Button("Choose…") { m.chooseCatalogsFolder() }
                 }
             }
+            Toggle("Create & open the catalog as soon as the SSD copy finishes", isOn: $m.autoCatalog)
         } header: { Text("Lightroom") } footer: {
-            Text("Each import gets its own catalog: <folder>/<import name>/<import name>.lrcat.").foregroundStyle(.secondary)
+            Text("Each import gets its own catalog: <folder>/<import name>/<import name>.lrcat. It opens before the MD5 check finishes; Offload warns you if that check finds a problem.").foregroundStyle(.secondary)
         }
     }
 }

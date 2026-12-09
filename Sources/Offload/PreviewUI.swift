@@ -146,13 +146,13 @@ import OffloadCore
 
     /// Writes sidecars for every rated raw file that's already on the SSD. Called when the SSD copy is verified,
     /// when a run ends and when the preview window opens; single ratings are written as they change.
-    func syncSidecars() {
-        guard let store else { return }
-        writeSidecars(groups.filter { store[$0] > 0 })
+    func syncSidecars(then done: (@MainActor () -> Void)? = nil) {
+        guard let store else { done?(); return }
+        writeSidecars(groups.filter { store[$0] > 0 }, then: done)
     }
 
-    private func writeSidecars(_ gs: [PhotoGroup]) {
-        guard let store else { return }
+    private func writeSidecars(_ gs: [PhotoGroup], then done: (@MainActor () -> Void)? = nil) {
+        guard let store else { done?(); return }
         let jobs: [(URL, Int)] = gs.filter(\.isRaw).compactMap { g in
             guard let d = ssdDest(g.primary) else { return nil }
             return (d, store[g])
@@ -166,6 +166,7 @@ import OffloadCore
                 if (try? Sidecar.write(rating: stars, for: photo)) == .keptOther { other += 1 }
             }
             Task { @MainActor in
+                done?()
                 guard !jobs.isEmpty || total > 0 else { return }
                 var note = notThere > 0 && notThere == jobs.count
                     ? "Ratings are saved in Offload and will be added for Lightroom once these photos are on \(drive)."

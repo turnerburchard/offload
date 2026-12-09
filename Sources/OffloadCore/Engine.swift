@@ -100,7 +100,12 @@ public enum Engine {
         let h = try FileHandle(forReadingFrom: url)
         defer { try? h.close() }
         var md5 = Insecure.MD5()
-        while let d = try h.read(upToCount: 8 << 20), !d.isEmpty { md5.update(data: d) }
+        // Each chunk is autoreleased; on a background thread with no pool of its own nothing frees them until the
+        // whole verify ends, so memory grew by the size of the card (51 GB seen). Drain per chunk.
+        while try autoreleasepool(invoking: {
+            guard let d = try h.read(upToCount: 8 << 20), !d.isEmpty else { return false }
+            md5.update(data: d); return true
+        }) {}
         return md5.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
@@ -202,6 +207,8 @@ public final class OffloadRun: @unchecked Sendable {
     public var onVerifyProgress: (Double) -> Void = { _ in }
     public var onPhase: (Phase) -> Void = { _ in }
     public var onSSDVerified: (SSDStatus) -> Void = { _ in }
+    /// The SSD copy finished without rsync errors, before its MD5 check (the Lightroom catalog is made here).
+    public var onSSDCopied: (Target) -> Void = { _ in }
 
     private let lock = NSLock()
     private var processes: [Process] = []
@@ -227,6 +234,7 @@ public final class OffloadRun: @unchecked Sendable {
             if !ssd.isEmpty {
                 onPhase(.copyingSSD)
                 errors.merge(copyAll(ssd)) { a, _ in a }
+                for t in ssd where !isCancelled && errors[t.drive] == nil { onSSDCopied(t) }
                 onPhase(.verifyingSSD)
                 if !isCancelled { results = Engine.verify(card, ssd, cancelled: { self.isCancelled }, progress: onVerifyProgress) }
                 for t in ssd where !isCancelled {

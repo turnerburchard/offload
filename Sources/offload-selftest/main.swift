@@ -161,12 +161,32 @@ let p7 = Engine.plan(card: scan, month: "2026-11", desc: "winds", roles: roles, 
 let run7 = OffloadRun(card: scan, plan: p7)
 var phases: [OffloadRun.Phase] = [], backupsExistedAtReady = true, ready: OffloadRun.SSDStatus?
 run7.onPhase = { phases.append($0) }
+var copiedAt: (phases: [OffloadRun.Phase], drive: String, files: Bool)?
+run7.onSSDCopied = { t in copiedAt = (phases, t.drive, fm.fileExists(atPath: t.photoDir.appendingPathComponent("100MSDCF/DSC00002.ARW").path)) }
 run7.onSSDVerified = { s in ready = s
     backupsExistedAtReady = ["Seagate", "HDD Backup 2"].contains { fm.fileExists(atPath: root.appendingPathComponent("\($0)/import-2026-11-winds").path) } }
 let r7 = run7.run()
 check(phases == [.copyingSSD, .verifyingSSD, .copyingBackups, .verifyingBackups, .done], "phase order: \(phases)")
 check(ready?.ready == true && ready?.ok == 4 && ready?.folder.lastPathComponent == "import-2026-11-winds", "SSD reported ready for Lightroom with its folder")
 check(!backupsExistedAtReady, "no backup folder existed when the SSD was declared ready")
+check(copiedAt?.phases == [.copyingSSD] && copiedAt?.drive == "Crucial X6" && copiedAt?.files == true,
+      "catalog hook: SSD copied (files there) before its MD5 check starts: \(String(describing: copiedAt))")
+
+// 10b. MD5 memory stays flat: hashing on a background thread (as verify does) must not hold every chunk until the end
+func residentMB() -> Int {
+    var info = mach_task_basic_info(), n = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
+    _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &n) } }
+    return Int(info.resident_size >> 20)
+}
+let bigFile = scratch.appendingPathComponent("big.bin")
+fm.createFile(atPath: bigFile.path, contents: nil)
+try! FileHandle(forWritingTo: bigFile).truncate(atOffset: 600 << 20)     // 600 MB (sparse)
+let before = residentMB(), memDone = DispatchSemaphore(value: 0)
+var after = 0
+Thread.detachNewThread { for _ in 0..<2 { _ = try? Engine.md5(bigFile) }; after = residentMB(); memDone.signal() }
+memDone.wait()
+check(after - before < 200, "MD5 of 1.2 GB on a background thread grew memory by \(after - before) MB (must stay small)")
+try? fm.removeItem(at: bigFile)
 check(r7.verdict.isSafe, "final verdict after SSD-first run: \(r7.headline)")
 
 // 11. No SSD configured: straight to backups; SSD not needed for the verdict
