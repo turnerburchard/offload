@@ -83,9 +83,12 @@ public enum Engine {
 
     /// Refuse to write into an existing non-empty folder unless it's a resume of the same import:
     /// every file already there must match a card file by relative path and size (MD5 runs afterwards anyway).
+    /// XMP sidecars (ratings) next to one of this card's photos belong to this import too.
     static func conflict(_ dir: URL, _ files: [CardFile]) -> String? {
         var errs: [String] = []
+        let stems = Set(files.map { ($0.rel as NSString).deletingPathExtension })
         let existing = Card.walk(dir, &errs).filter { !$0.rel.split(separator: "/").contains { $0.hasPrefix(".") } && !$0.rel.hasPrefix(logPrefix) }
+            .filter { !($0.url.pathExtension.lowercased() == "xmp" && stems.contains(($0.rel as NSString).deletingPathExtension)) }
         let expected = Dictionary(files.map { ($0.rel, $0.size) }, uniquingKeysWith: { a, _ in a })
         if let foreign = existing.first(where: { expected[$0.rel] != $0.size }) {
             return "\(dir.lastPathComponent) already exists and contains \(foreign.rel), which is not from this card. Pick a different name."

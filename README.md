@@ -35,6 +35,16 @@ Other guard rails:
 
 Offload never deletes or formats anything. Wiping the card is up to you.
 
+## Preview & rate
+
+Click **Preview & Rate…** in the SD card section (or press **⌘Y**) to skim the card in a separate window. It works while a copy is running.
+
+- **Fast:** it shows the JPEG preview the camera stores inside each raw file (about 1616×1080 on Sony), so it doesn't have to process the raw. A RAW+JPEG pair shows as one photo.
+- **Keys:** ←/→ or space to move, Home/End to jump, **1–5** to rate, **0** to clear. Clicking a star works too. *Auto-advance* moves to the next photo after you rate one. *Show* filters to photos with at least that many stars.
+- **Reads from the SSD when it can:** once a photo has been copied to the editing SSD, the preview reads that copy, so the card stays free for copying and checking.
+- **Ratings:** saved in Offload right away (`~/Library/Application Support/Offload/ratings/`). Once a raw file is on the editing SSD, its rating is also written next to it as an XMP sidecar (`DSC00001.xmp`). Lightroom Classic reads that file when it imports the folder. Rate before you import: after import, Lightroom's catalog is what counts.
+- **Safety:** Offload never writes to the card or to any photo file. It only creates or changes `.xmp` files it wrote itself, and leaves any other app's `.xmp` alone. The "won't mix imports" check accepts an `.xmp` that sits next to one of this card's photos. Ratings on JPEG/HEIF-only shots stay in Offload, because Lightroom doesn't read sidecars for those.
+
 ## Lightroom catalog (optional)
 
 Once the SSD copy is verified, the green **Ready for Lightroom** section has a **Create catalog & open in Lightroom** button.

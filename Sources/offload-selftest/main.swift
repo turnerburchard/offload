@@ -95,6 +95,41 @@ write("Seagate/import-2026-11-escalante/100MSDCF/DSC09999.ARW", random(10))
 let (p4, r4) = runOnce("escalante", scan)
 check(r4 == nil && p4.problems.contains { $0.contains("not from this card") }, "refuses non-empty folder from another import")
 
+// 7b. Preview & rate: grouping, rating store, XMP sidecars (never touching photo files), resume still allowed
+func cf(_ rel: String, _ size: Int64 = 10) -> CardFile { CardFile(kind: .photo, rel: rel, size: size, url: URL(fileURLWithPath: "/x/" + rel)) }
+let gs = Culling.groups([cf("100MSDCF/DSC00005.JPG"), cf("100MSDCF/DSC00005.ARW"), cf("100MSDCF/DSC00004.HIF"), cf("101MSDCF/DSC00005.ARW"), cf("100MSDCF/notes.txt")])
+check(gs.map(\.primary.rel) == ["100MSDCF/DSC00004.HIF", "100MSDCF/DSC00005.ARW", "101MSDCF/DSC00005.ARW"] && gs[1].members.count == 2 && gs[1].isRaw && !gs[0].isRaw,
+      "groups: RAW+JPEG pair is one shot (raw first), same name in another folder stays separate, non-images ignored")
+let rsDir = scratch.appendingPathComponent("ratings")
+let rs = RatingStore(cardID: "AB/CD 12", folder: rsDir)
+rs.set(gs[1], 4); rs.set(gs[2], 9); rs.set(gs[0], 2); rs.set(gs[0], 0)
+let rs2 = RatingStore(cardID: "AB/CD 12", folder: rsDir)
+check(rs2[gs[1]] == 4 && rs2[gs[2]] == 5 && rs2[gs[0]] == 0 && rs2.all.count == 2, "ratings saved per card, clamped to 5, 0 clears")
+check(rs2[Culling.groups([cf("100MSDCF/DSC00005.ARW", 11)])[0]] == 0, "same file name with a different size (re-used card) doesn't inherit a rating")
+let ssdRaw = root.appendingPathComponent("Crucial X6/import-2026-11-bears-ears/100MSDCF/DSC00001.ARW")
+let rawMD5 = try! Engine.md5(ssdRaw)
+check(try! Sidecar.write(rating: 3, for: ssdRaw) == .written && (try! String(contentsOf: Sidecar.url(for: ssdRaw), encoding: .utf8)).contains(#"xmp:Rating="3""#),
+      "sidecar DSC00001.xmp written next to the SSD raw")
+check(try! Sidecar.write(rating: 3, for: ssdRaw) == .unchanged && (try! Engine.md5(ssdRaw)) == rawMD5, "rewriting is a no-op; the raw file itself is untouched")
+let (p7b, r7b) = runOnce("Bears Ears", scan)
+check(p7b.problems.isEmpty && r7b?.drives.first { $0.drive == "Crucial X6" }?.clean == true, "resume still allowed with Offload's sidecar in the folder: \(p7b.problems)")
+let otherXMP = root.appendingPathComponent("Crucial X6/import-2026-11-bears-ears/100MSDCF/DSC00002.xmp")
+try! "<x:xmpmeta xmptk=\"Lightroom\"/>".write(to: otherXMP, atomically: true, encoding: .utf8)
+check(try! Sidecar.write(rating: 5, for: otherXMP.deletingPathExtension().appendingPathExtension("ARW")) == .keptOther
+      && (try! String(contentsOf: otherXMP, encoding: .utf8)) == "<x:xmpmeta xmptk=\"Lightroom\"/>", "another app's .xmp is never overwritten")
+try! fm.removeItem(at: otherXMP)
+let strayXMP = root.appendingPathComponent("Crucial X6/import-2026-11-bears-ears/100MSDCF/DSC07777.xmp")
+try! "x".write(to: strayXMP, atomically: true, encoding: .utf8)
+check(Engine.plan(card: scan, month: "2026-11", desc: "Bears Ears", roles: roles, volumesRoot: root, requireMountPoint: false).problems.contains { $0.contains("DSC07777.xmp") },
+      "an .xmp that matches no photo on this card still counts as another import")
+try! fm.removeItem(at: strayXMP)
+check(try! Sidecar.write(rating: 0, for: ssdRaw) == .removed && !fm.fileExists(atPath: Sidecar.url(for: ssdRaw).path), "rating 0 removes Offload's sidecar")
+check(Culling.preview(cardURL.appendingPathComponent("DCIM/100MSDCF/DSC00002.ARW"), maxPixels: 256) == nil, "preview of an undecodable file is nil, not a crash")
+if args.count > 2 {
+    let t0 = Date(), img = Culling.preview(cardURL.appendingPathComponent("DCIM/100MSDCF/DSC00001.ARW"), maxPixels: 2560)
+    check((img?.width ?? 0) >= 1000, "embedded preview from real ARW: \(img.map { "\($0.width)x\($0.height)" } ?? "nil") in \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+}
+
 // 8. A backup drive not plugged in: copy to the rest, verdict NOT safe
 let hdd2 = root.appendingPathComponent("HDD Backup 2"), away = root.appendingPathComponent("../HDD2-unplugged")
 try! fm.moveItem(at: hdd2, to: away)

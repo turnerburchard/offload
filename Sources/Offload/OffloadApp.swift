@@ -11,6 +11,8 @@ struct OffloadApp: App {
     init() { NSApplication.shared.setActivationPolicy(.regular) }   // so `swift run` also gets a Dock icon / focus
     var body: some Scene {
         WindowGroup("SD Offload") { ContentView().environmentObject(model).frame(minWidth: 640, minHeight: 680) }
+        Window("Preview", id: "preview") { PreviewView().environmentObject(model.culler).frame(minWidth: 700, minHeight: 500) }
+            .defaultSize(width: 1200, height: 860)
         Settings { DrivesView().environmentObject(model).frame(width: 520).padding() }
             .commands {
                 CommandGroup(after: .appInfo) { Button("Check for Updates…") { model.checkForUpdates(userInitiated: true) } }
@@ -35,7 +37,8 @@ struct OffloadApp: App {
     @Published var volumes: [String] = []
     @Published var cards: [URL] = []
     @Published var cardURL: URL? { didSet { if oldValue != cardURL { scanCard() } } }
-    @Published var scan: CardScan? { didSet { replan() } }
+    @Published var scan: CardScan? { didSet { replan(); culler.update(scan: scan) } }
+    let culler = Culler()      // Preview & rate (see PreviewUI.swift)
     @Published var readingDates = false
     @Published var desc = "" { didSet { replan() } }
     @Published var month = Naming.month(Date()) { didSet { replan() } }
@@ -83,6 +86,8 @@ struct OffloadApp: App {
         for n in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
             nc.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
         }
+        culler.ssdDest = { [weak self] f in self?.plan?.targets.first { $0.role == .primary }?.dest(f) }
+        culler.ssdName = { [weak self] in self?.plan?.targets.first { $0.role == .primary }?.drive }
         refresh()
         AppDelegate.model = self
         startUpdateChecks()
@@ -141,11 +146,11 @@ struct OffloadApp: App {
         r.onCopyProgress = { d, p in Task { @MainActor in self.copyProgress[d] = p } }
         r.onVerifyProgress = { p in Task { @MainActor in self.verifyProgress = p } }
         r.onPhase = { p in Task { @MainActor in self.phase = p; self.verifyProgress = 0 } }
-        r.onSSDVerified = { s in Task { @MainActor in self.ssd = s } }
+        r.onSSDVerified = { s in Task { @MainActor in self.ssd = s; self.culler.syncSidecars() } }
         verifyProgress = 0; run = r
         Task.detached {
             let rep = body(r)
-            await MainActor.run { self.report = rep; self.run = nil; self.replan(); self.refresh(); self.offerPendingUpdate(); self.runFinished() }
+            await MainActor.run { self.report = rep; self.run = nil; self.replan(); self.refresh(); self.offerPendingUpdate(); self.runFinished(); self.culler.syncSidecars() }
         }
     }
 
@@ -159,6 +164,7 @@ func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, c
 struct ContentView: View {
     @EnvironmentObject var m: AppModel
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Form {
@@ -204,7 +210,14 @@ struct ContentView: View {
         }
         if let s = m.scan {
             LabeledContent("Volume", value: "\(s.name)  ·  \(s.uuid.map { String($0.prefix(8)) } ?? "no UUID")")
-            LabeledContent("Contents", value: "\(s.photos.count) photos, \(s.videos.count) video files — \(bytes(s.totalBytes))")
+            LabeledContent("Contents") {
+                HStack {
+                    Text("\(s.photos.count) photos, \(s.videos.count) video files — \(bytes(s.totalBytes))")
+                    Button("Preview & Rate…") { openWindow(id: "preview") }.controlSize(.small)
+                        .keyboardShortcut("y", modifiers: .command).disabled(s.photos.isEmpty)
+                        .help("Skim the photos and rate them 1–5 (⌘Y). Works during a copy.")
+                }
+            }
             LabeledContent("Captured") {
                 if m.readingDates { ProgressView().controlSize(.small) } else { Text(dateRange(s)) }
             }

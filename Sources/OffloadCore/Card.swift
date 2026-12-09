@@ -8,6 +8,7 @@ public struct CardFile: Hashable, Sendable {
     public let size: Int64
     public let url: URL
     public var label: String { (kind == .photo ? "DCIM/" : "CLIP/") + rel }
+    public init(kind: Kind, rel: String, size: Int64, url: URL) { self.kind = kind; self.rel = rel; self.size = size; self.url = url }
 }
 
 public struct CardScan: Sendable {
